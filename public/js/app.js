@@ -470,13 +470,51 @@ const App = {
     setInterval(update, 1000);
   },
 
+  toggleMobileSidebar() {
+    const sidebar = document.getElementById('app-sidebar') || document.querySelector('.sidebar');
+    const backdrop = document.getElementById('sidebar-backdrop');
+    if (!sidebar) return;
+    const isOpen = sidebar.classList.toggle('mobile-open');
+    if (backdrop) backdrop.classList.toggle('open', isOpen);
+  },
+
+  closeMobileSidebar() {
+    const sidebar = document.getElementById('app-sidebar') || document.querySelector('.sidebar');
+    const backdrop = document.getElementById('sidebar-backdrop');
+    if (sidebar) sidebar.classList.remove('mobile-open');
+    if (backdrop) backdrop.classList.remove('open');
+  },
+
   async checkHealth() {
     try {
       const res = await fetch('/api/health');
       const data = await res.json();
-      if (data && data.storage) {
+      const label = document.getElementById('storage-drive-label');
+      const pill = document.getElementById('storage-pill');
+      const warnBox = document.getElementById('cloud-temp-warning');
+
+      if (data && data.storageInfo) {
+        const info = data.storageInfo;
+        if (label) label.textContent = info.label || 'Safe Storage';
+        if (pill) {
+          pill.classList.toggle('warning-pill', !info.persistent);
+        }
+        if (warnBox) {
+          if (!info.persistent) {
+            warnBox.style.display = 'flex';
+            warnBox.innerHTML = `
+              <div style="flex:1;">
+                <strong>⚠️ Temporary Cloud Mode:</strong> Live link par naya data (Dealers/Bills) refresh karne par reset ho sakta hai kyun ke abhi free Cloud Storage connected nahi hai.
+                Permanent save karne ke liye Vercel mein <strong>Storage → Create → Upstash Redis</strong> ya <strong>Neon Postgres</strong> connect karein (ya apne PC par local app chalayein).
+              </div>
+              <button type="button" class="btn btn-sm" style="background:rgba(255,255,255,0.18); color:#fff; border:none;" onclick="document.getElementById('cloud-temp-warning').style.display='none'">Hide</button>
+            `;
+          } else {
+            warnBox.style.display = 'none';
+          }
+        }
+      } else if (data && data.storage) {
         const drive = data.storage.slice(0, 2);
-        const label = document.getElementById('storage-drive-label');
         if (label) label.textContent = `Safe Drive: ${drive}\\`;
       }
     } catch (e) {
@@ -496,6 +534,7 @@ const App = {
   },
 
   loadView(viewName) {
+    this.closeMobileSidebar();
     this.currentView = viewName;
     const container = document.getElementById('content-container');
     const pageTitle = document.getElementById('page-title');
@@ -830,7 +869,7 @@ const App = {
         </div>
 
         <!-- 2 Column Section: Base Catalog Preview & Dues -->
-        <div style="display:grid; grid-template-columns: 1fr 1fr; gap:24px; margin-bottom:24px;">
+        <div class="two-col-grid">
           <!-- Catalog Rate List Preview -->
           <div class="card" style="margin-bottom:0;">
             <div class="card-header">
@@ -1619,9 +1658,9 @@ const App = {
     container.innerHTML = `
       <div class="card">
         <div class="card-header">
-          <div style="display:flex; gap:12px; align-items:center; flex-wrap:wrap;">
-            <input type="text" id="sales-search" class="form-control" style="width:240px;" placeholder="Search invoice or dealer..." oninput="App.filterSales()">
-            <select id="sales-status-filter" class="form-control" style="width:160px;" onchange="App.filterSales()">
+          <div class="filter-bar-group">
+            <input type="text" id="sales-search" class="form-control filter-input" placeholder="Search invoice or dealer..." oninput="App.filterSales()">
+            <select id="sales-status-filter" class="form-control filter-select" onchange="App.filterSales()">
               <option value="">All Statuses</option>
               <option value="paid">Paid</option>
               <option value="partial">Partial</option>
@@ -2351,9 +2390,9 @@ const App = {
     container.innerHTML = `
       <div class="card">
         <div class="card-header">
-          <div style="display:flex; gap:12px; align-items:center;">
-            <input type="text" id="customer-search" class="form-control" style="width:260px;" placeholder="Search dealers & hospitals..." oninput="App.filterCustomers()">
-            <label style="display:flex; align-items:center; gap:6px; font-size:0.88rem; font-weight:600; cursor:pointer;">
+          <div class="filter-bar-group">
+            <input type="text" id="customer-search" class="form-control filter-input" placeholder="Search dealers & hospitals..." oninput="App.filterCustomers()">
+            <label style="display:flex; align-items:center; gap:6px; font-size:0.88rem; font-weight:600; cursor:pointer; white-space:nowrap;">
               <input type="checkbox" id="customer-dues-only" onchange="App.filterCustomers()">
               <span style="color:#dc2626;">Only With Dues</span>
             </label>
@@ -2568,7 +2607,7 @@ const App = {
               <th>Due Balance</th>
               <th>Method</th>
               <th>Notes</th>
-              <th class="no-print" style="min-width:145px;">Actions</th>
+              <th class="no-print" style="min-width:195px;">Actions</th>
             </tr>
           </thead>
           <tbody>
@@ -2593,9 +2632,10 @@ const App = {
                     <td>${this.escapeHtml(p.payment_method)}</td>
                     <td style="color:#64748b;">${this.escapeHtml(p.notes || '-')}</td>
                     <td class="no-print">
-                      <div style="display:flex; gap:6px;">
+                      <div style="display:flex; gap:6px; flex-wrap:nowrap;">
                         <button class="btn btn-secondary btn-sm" onclick="App.viewPurchase(${p.id})">View</button>
                         <button class="btn btn-primary btn-sm" onclick="App.openEditPurchaseModal(${p.id})" title="Edit Purchase Bill">Edit</button>
+                        <button class="btn btn-danger btn-sm" onclick="App.confirmDeletePurchase(${p.id})" title="Delete Purchase Bill">Delete</button>
                       </div>
                     </td>
                   </tr>
@@ -2955,7 +2995,8 @@ const App = {
   },
 
   async confirmDeletePurchase(purchaseId) {
-    const label = this.currentViewingPurchaseNo || `#${purchaseId}`;
+    const matched = (this.currentPurchasesList || []).find(p => Number(p.id) === Number(purchaseId));
+    const label = matched?.purchase_no || this.currentViewingPurchaseNo || `#${purchaseId}`;
     if (!confirm(`Delete Purchase ${label}? This will reverse its added stock and supplier due balance.`)) return;
 
     try {

@@ -150,26 +150,58 @@ body {
 }
 
 .sidebar-footer {
-  padding: 14px 18px;
+  padding: 14px 16px;
   border-top: 1px solid rgba(255, 255, 255, 0.08);
   background-color: #070b14;
   display: flex;
-  align-items: center;
-  justify-content: space-between;
+  flex-direction: column;
+  gap: 10px;
   font-size: 0.78rem;
   color: #64748b;
+}
+
+.sidebar-user-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding-bottom: 10px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.sidebar-status-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.online-status-badge {
+  color: #10b981;
+  font-weight: 700;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .storage-pill {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 5px 11px;
+  padding: 5px 10px;
   background-color: rgba(255, 255, 255, 0.07);
   border-radius: 8px;
   color: #38bdf8;
   font-weight: 700;
+  font-size: 0.75rem;
   border: 1px solid rgba(56, 189, 248, 0.25);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.storage-pill.warning-pill {
+  color: #fbbf24;
+  border-color: rgba(245, 158, 11, 0.45);
+  background-color: rgba(245, 158, 11, 0.14);
 }
 
 .pulse-dot {
@@ -1661,4 +1693,290 @@ tbody tr:hover {
 .logout-btn:hover {
   background: #dc2626;
   color: #fff;
+}
+
+/* ====================================================
+   Responsive Layout Helpers & Mobile Compatibility
+==================================================== */
+.header-left-group {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.mobile-menu-toggle {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  border: 1px solid var(--slate-200);
+  background: #f8fafc;
+  color: var(--slate-900);
+  font-size: 1.3rem;
+  font-weight: 800;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.mobile-sidebar-close {
+  display: none;
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  color: #fff;
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  font-size: 1.4rem;
+  line-height: 1;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.sidebar-backdrop {
+  display: none;
+}
+
+.cloud-temp-warning {
+  background: linear-gradient(90deg, #b45309 0%, #92400e 100%);
+  color: #fff;
+  padding: 10px 20px;
+  font-size: 0.84rem;
+  line-height: 1.4;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.2);
+  z-index: 9;
+}
+
+.two-col-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 24px;
+  margin-bottom: 24px;
+}
+
+.filter-bar-group {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.filter-input {
+  width: 240px;
+}
+
+.filter-select {
+  width: 160px;
+}
+
+.table-container {
+  -webkit-overflow-scrolling: touch;
+}
+
+@media (max-width: 960px) {
+  .app-container {
+    height: auto;
+    min-height: 100vh;
+    width: 100%;
+    overflow: visible;
+  }
+
+  .mobile-menu-toggle {
+    display: inline-flex;
+  }
+
+  .mobile-sidebar-close {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .sidebar {
+    position: fixed;
+    top: 0;
+    left: 0;
+    bottom: 0;
+    width: 275px;
+    max-width: 85vw;
+    z-index: 1000;
+    transform: translateX(-105%);
+    transition: transform 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  .sidebar.mobile-open {
+    transform: translateX(0);
+  }
+
+  .sidebar-backdrop.open {
+    display: block;
+    position: fixed;
+    inset: 0;
+    background: rgba(2, 6, 23, 0.65);
+    backdrop-filter: blur(3px);
+    z-index: 999;
+  }
+
+  .main-wrapper {
+    width: 100%;
+    min-width: 0;
+    overflow: visible;
+  }
+
+  .top-header {
+    height: auto;
+    min-height: 60px;
+    padding: 10px 14px;
+    flex-wrap: wrap;
+    gap: 10px;
+    position: sticky;
+    top: 0;
+    z-index: 50;
+  }
+
+  .page-title {
+    font-size: 1.05rem;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .header-actions {
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .live-clock {
+    display: none;
+  }
+
+  .content-area {
+    padding: 14px;
+    overflow-y: visible;
+  }
+
+  .hero-banner {
+    padding: 18px 16px;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 14px;
+  }
+
+  .healthcare-brand-banner {
+    padding: 16px;
+  }
+
+  .two-col-grid {
+    grid-template-columns: 1fr;
+    gap: 16px;
+  }
+
+  .stats-grid {
+    grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+    gap: 12px;
+  }
+
+  .card {
+    padding: 14px;
+  }
+
+  .card-header {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 12px;
+  }
+
+  .filter-bar-group {
+    width: 100%;
+  }
+
+  .filter-input,
+  .filter-select {
+    width: 100% !important;
+  }
+
+  .form-row {
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+
+  .modal-content {
+    width: 95vw;
+    max-width: 95vw;
+    max-height: 92vh;
+    border-radius: 14px;
+  }
+
+  .modal-header,
+  .modal-body,
+  .modal-footer {
+    padding: 14px 16px;
+  }
+
+  .modal-footer {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+
+  .edit-po-item-row {
+    grid-template-columns: 1.5fr 0.8fr 1fr 0.9fr 30px !important;
+    gap: 6px !important;
+  }
+
+  #calculator-widget.calc-widget {
+    right: 10px;
+    left: 10px;
+    top: 72px;
+    width: auto;
+    max-width: 340px;
+    margin: 0 auto;
+  }
+}
+
+@media (max-width: 600px) {
+  .hide-on-mobile {
+    display: none !important;
+  }
+
+  .hide-on-xs {
+    display: none !important;
+  }
+
+  .header-btn-compact {
+    padding: 8px 11px;
+    font-size: 0.8rem;
+  }
+
+  .stats-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .quick-dock {
+    grid-template-columns: repeat(2, 1fr);
+    gap: 10px;
+  }
+
+  .product-entry-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .login-card {
+    padding: 24px 18px;
+  }
+
+  .login-title {
+    font-size: 1.15rem;
+  }
+
+  .cloud-temp-warning {
+    flex-direction: column;
+    align-items: flex-start;
+    padding: 10px 14px;
+    font-size: 0.78rem;
+  }
 }

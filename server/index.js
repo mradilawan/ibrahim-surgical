@@ -10,22 +10,44 @@ app.use(cors());
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
-// Middleware to ensure database is ready on serverless environments
+// Serve frontend static files fast without blocking on DB
+app.use(express.static(path.join(__dirname, '..', 'public')));
+
+// Middleware to ensure database is initialized & synced with cloud store on API requests
 let dbInitPromise = null;
-app.use(async (req, res, next) => {
+app.use('/api', async (req, res, next) => {
   if (!dbInitPromise) {
     dbInitPromise = db.initDb();
   }
   try {
     await dbInitPromise;
+    await db.syncFromCloud();
+
+    // Ensure any database writes flush back to cloud storage BEFORE response ends
+    const origJson = res.json.bind(res);
+    let flushed = false;
+    res.json = async (body) => {
+      if (!flushed && db.isCloudDirty()) {
+        flushed = true;
+        await db.flushToCloud();
+      }
+      return origJson(body);
+    };
+
+    const origSend = res.send.bind(res);
+    res.send = async (body) => {
+      if (!flushed && db.isCloudDirty()) {
+        flushed = true;
+        await db.flushToCloud();
+      }
+      return origSend(body);
+    };
+
     next();
   } catch (err) {
     res.status(500).json({ success: false, message: 'Database initialization error: ' + err.message });
   }
 });
-
-// Serve frontend static files
-app.use(express.static(path.join(__dirname, '..', 'public')));
 
 // Register API Routes
 app.use('/api/auth', require('./routes/auth'));
@@ -46,6 +68,7 @@ app.get('/api/health', (req, res) => {
     status: 'online',
     appName: 'Ibrahim Surgical Store Offline System',
     storage: db.DATA_DIR,
+    storageInfo: db.getStorageStatus(),
     timestamp: new Date()
   });
 });
