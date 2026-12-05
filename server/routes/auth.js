@@ -51,4 +51,5 @@ router.get('/check', (req, res) => {
   return res.status(401).json({ success: false, message: 'Session expired or invalid' });
 });
 
+router.AUTH_TOKEN = AUTH_TOKEN;
 module.exports = router;

@@ -314,6 +314,64 @@ function createBackup(reason = 'auto') {
   }
 }
 
+function exportDatabaseBuffer() {
+  if (!dbInstance) throw new Error('Database not initialized');
+  const data = dbInstance.export();
+  return Buffer.from(data);
+}
+
+function saveBackupBuffer(buffer, reason = 'cloud_sync') {
+  if (!Buffer.isBuffer(buffer) || buffer.length < 100) {
+    throw new Error('Invalid SQLite buffer');
+  }
+  const now = new Date();
+  const timestamp = now.toISOString().replace(/[:.]/g, '-').slice(0, 19);
+  const backupFileName = `backup_${timestamp}_${reason}.sqlite`;
+  const backupPath = path.join(BACKUP_DIR, backupFileName);
+  fs.writeFileSync(backupPath, buffer);
+  return backupFileName;
+}
+
+function restoreDatabaseBuffer(buffer) {
+  if (!SQL) throw new Error('SQL engine not initialized');
+  if (!Buffer.isBuffer(buffer) || buffer.length < 100) {
+    throw new Error('Invalid or empty database file');
+  }
+  const header = buffer.subarray(0, 16).toString('utf8');
+  if (header !== 'SQLite format 3\0') {
+    throw new Error('Invalid file: please select a valid .sqlite backup file');
+  }
+
+  // Verify SQLite structure before replacing active database
+  let testDb = null;
+  try {
+    testDb = new SQL.Database(buffer);
+    const tablesRes = testDb.exec("SELECT name FROM sqlite_master WHERE type='table'");
+    const tables = tablesRes.length > 0 ? tablesRes[0].values.map(v => v[0]) : [];
+    if (!tables.includes('products') && !tables.includes('settings')) {
+      throw new Error('This SQLite file does not belong to Ibrahim Surgical Store');
+    }
+  } finally {
+    if (testDb) {
+      try { testDb.close(); } catch (e) {}
+    }
+  }
+
+  // Keep a safety backup of current database before overwriting
+  createBackup('pre_restore');
+
+  if (dbInstance) {
+    try { dbInstance.close(); } catch (e) {}
+  }
+
+  fs.writeFileSync(DB_FILE, buffer);
+  dbInstance = new SQL.Database(buffer);
+  ensureSchemaAndDefaults(true);
+  if (CLOUD_CONFIG) {
+    cloudDirty = true;
+  }
+}
+
 // Helper query wrappers for sql.js
 function query(sql, params = []) {
   if (!dbInstance) throw new Error('Database not initialized');
@@ -577,6 +635,9 @@ module.exports = {
   isCloudDirty,
   getStorageStatus,
   createBackup,
+  exportDatabaseBuffer,
+  saveBackupBuffer,
+  restoreDatabaseBuffer,
   DATA_DIR,
   DB_FILE,
   BACKUP_DIR

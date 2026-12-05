@@ -198,6 +198,48 @@ const App = {
     this.loadView(this.currentView || 'dashboard');
     this.checkHealth();
     this.refreshLedgerDueBadge();
+    this.checkAutoBackupOnStartup();
+  },
+
+  getAuthHeaders(extra = {}) {
+    const token = localStorage.getItem('ibrahim_auth_token') || sessionStorage.getItem('ibrahim_auth_token') || '';
+    return {
+      ...extra,
+      ...(token ? { Authorization: `Bearer ${token}` } : {})
+    };
+  },
+
+  async checkAutoBackupOnStartup() {
+    try {
+      const host = window.location.hostname;
+      const isLocal = host === 'localhost' || host === '127.0.0.1';
+      const todayStr = this.getLocalDateStr();
+
+      if (!isLocal) {
+        const enabled = localStorage.getItem('ibrahim_auto_backup_enabled') !== 'false';
+        const lastDate = localStorage.getItem('ibrahim_last_auto_backup_date');
+        if (enabled && lastDate !== todayStr) {
+          localStorage.setItem('ibrahim_last_auto_backup_date', todayStr);
+          await this.downloadDatabaseBackup(true);
+        }
+      } else if (!sessionStorage.getItem('ibrahim_local_cloud_pulled')) {
+        sessionStorage.setItem('ibrahim_local_cloud_pulled', '1');
+        const setRes = await fetch('/api/backup/settings');
+        const setJson = await setRes.json();
+        const s = (setJson && setJson.data) || {};
+        if (s.cloud_sync_url && s.cloud_auto_sync !== 'false') {
+          const syncRes = await fetch('/api/backup/sync-from-cloud', {
+            method: 'POST',
+            headers: this.getAuthHeaders({ 'Content-Type': 'application/json' }),
+            body: JSON.stringify({ liveUrl: s.cloud_sync_url, replaceLocal: false })
+          });
+          const syncJson = await syncRes.json();
+          if (syncJson.success) {
+            this.showToast(`Cloud backup snapshot saved to ${syncJson.dataDirectory}`, 'info');
+          }
+        }
+      }
+    } catch (e) {}
   },
 
   async handleLogin(event) {
@@ -3281,26 +3323,38 @@ const App = {
       const setJson = await setRes.json();
       const s = setJson.data || {};
 
+      const autoDownloadEnabled = localStorage.getItem('ibrahim_auto_backup_enabled') !== 'false';
+      const lastAutoDownload = localStorage.getItem('ibrahim_last_auto_backup_date') || 'Never';
+      const cloudSyncUrl = s.cloud_sync_url || 'https://ibrahim-surgical.vercel.app';
+      const cloudAutoSync = s.cloud_auto_sync !== 'false';
+      const lastCloudSync = s.last_cloud_sync_at ? new Date(s.last_cloud_sync_at).toLocaleString() : 'Not synced yet';
+
       container.innerHTML = `
         <div class="card" style="border-left: 5px solid #10b981;">
-          <div class="card-header">
+          <div class="card-header" style="flex-wrap:wrap; gap:12px;">
             <div>
-              <h3 class="card-title">Permanent Data Storage & Safe Backup (E: Drive)</h3>
+              <h3 class="card-title">Database Backup, Download &amp; Restore</h3>
               <div style="font-size:0.85rem; color:#64748b; margin-top:4px;">
-                Verified Rule: Your database and backups are stored strictly away from the C: drive for complete safety.
+                Active Mode: <strong>${this.escapeHtml(b.storageLabel || b.storageMode)}</strong> — Download full backups anytime or restore onto E: Drive / Cloud DB.
               </div>
             </div>
-            <button class="btn btn-primary" onclick="App.triggerManualBackup()">Create Safe Backup Now</button>
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+              <button class="btn btn-primary" onclick="App.downloadDatabaseBackup(false)">⬇ Download Full DB (.sqlite)</button>
+              <button class="btn btn-warning" onclick="App.triggerRestoreDatabase()">⬆ Restore / Load DB (.sqlite)</button>
+              ${!b.isVercel ? `<button class="btn btn-secondary" onclick="App.triggerManualBackup()">Create Local Backup Now</button>` : ''}
+            </div>
           </div>
 
-          <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap:16px; margin-bottom:20px;">
+          <input type="file" id="restore-db-file-input" accept=".sqlite,.db" style="display:none;" onchange="App.handleRestoreFileSelect(event)">
+
+          <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap:16px; margin-bottom:16px;">
             <div style="background:#f8fafc; padding:14px; border-radius:8px; border:1px solid var(--slate-200);">
               <div style="font-size:0.78rem; color:#64748b; font-weight:700;">ACTIVE STORAGE DIRECTORY</div>
-              <div style="font-size:0.95rem; font-weight:700; color:var(--primary); font-family:monospace; margin-top:4px;">${b.dataDirectory}</div>
+              <div style="font-size:0.95rem; font-weight:700; color:var(--primary); font-family:monospace; margin-top:4px;">${this.escapeHtml(b.dataDirectory)}</div>
             </div>
             <div style="background:#f8fafc; padding:14px; border-radius:8px; border:1px solid var(--slate-200);">
               <div style="font-size:0.78rem; color:#64748b; font-weight:700;">DATABASE FILE SIZE</div>
-              <div style="font-size:1.1rem; font-weight:800; color:var(--slate-900); margin-top:4px;">${b.databaseSize}</div>
+              <div style="font-size:1.1rem; font-weight:800; color:var(--slate-900); margin-top:4px;">${this.escapeHtml(b.databaseSize)}</div>
             </div>
             <div style="background:#f8fafc; padding:14px; border-radius:8px; border:1px solid var(--slate-200);">
               <div style="font-size:0.78rem; color:#64748b; font-weight:700;">AVAILABLE BACKUP COPIES</div>
@@ -3308,25 +3362,63 @@ const App = {
             </div>
           </div>
 
-          <h4 style="font-size:0.95rem; margin-bottom:10px;">Recent Automated Safe Backups:</h4>
+          <div style="padding:12px 14px; background:#ecfdf5; border:1px solid #a7f3d0; border-radius:10px; margin-bottom:18px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+            <label style="display:flex; align-items:center; gap:10px; cursor:pointer; font-size:0.88rem; font-weight:600; color:#065f46;">
+              <input type="checkbox" ${autoDownloadEnabled ? 'checked' : ''} onchange="App.toggleAutoDailyDownload(this.checked)">
+              <span>Auto-Download Daily Database Backup (.sqlite) when opening Live Link</span>
+            </label>
+            <span style="font-size:0.8rem; color:#047857;">Last Auto-Download: <strong>${this.escapeHtml(lastAutoDownload)}</strong></span>
+          </div>
+
+          ${!b.isVercel ? `
+            <div style="padding:16px; background:#eff6ff; border:1px solid #bfdbfe; border-radius:10px; margin-bottom:20px;">
+              <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:10px;">
+                <div>
+                  <h4 style="margin:0; font-size:0.98rem; color:#1e3a8a;">Live Vercel ↔ E: Drive Sync (Localhost Only)</h4>
+                  <div style="font-size:0.82rem; color:#1d4ed8; margin-top:3px;">
+                    Pull your live online Vercel entries directly into <code>E:\\Ibrahim_Surgical_Data</code>, or push offline E: Drive entries back up when Vercel is online.
+                  </div>
+                </div>
+                <span style="font-size:0.78rem; color:#1e40af;">Last Sync: <strong>${this.escapeHtml(lastCloudSync)}</strong></span>
+              </div>
+              <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:flex-end;">
+                <div style="flex:1; min-width:240px;">
+                  <label class="form-label" style="font-size:0.78rem; color:#1e3a8a;">Live Vercel Store URL</label>
+                  <input type="url" id="cloud-sync-url-input" class="form-control" value="${this.escapeHtml(cloudSyncUrl)}" placeholder="https://your-store.vercel.app">
+                </div>
+                <button class="btn btn-primary" onclick="App.syncFromCloudUrl(true)">⬇ Pull Live Vercel → Save to E: Drive</button>
+                <button class="btn btn-success" onclick="App.syncToCloudUrl()">⬆ Push Local E: Drive → Live Vercel</button>
+              </div>
+              <label style="display:flex; align-items:center; gap:8px; margin-top:10px; font-size:0.82rem; color:#1e3a8a; cursor:pointer;">
+                <input type="checkbox" ${cloudAutoSync ? 'checked' : ''} onchange="App.toggleCloudAutoSync(this.checked)">
+                <span>Automatically save a live Vercel backup snapshot into <code>E:\\Ibrahim_Surgical_Data\\backups</code> whenever Localhost starts</span>
+              </label>
+            </div>
+          ` : ''}
+
+          <h4 style="font-size:0.95rem; margin-bottom:10px;">Recent Automated &amp; Cloud Sync Backups:</h4>
           <div class="table-container">
             <table>
               <thead>
                 <tr>
                   <th>Backup File</th>
-                  <th>Created Date & Time</th>
+                  <th>Created Date &amp; Time</th>
                   <th>File Size</th>
                   <th>Storage Location</th>
+                  <th>Action</th>
                 </tr>
               </thead>
               <tbody>
-                ${b.backups.length === 0 ? '<tr><td colspan="4" style="text-align:center; color:#64748b;">No backup files found yet.</td></tr>' :
+                ${b.backups.length === 0 ? '<tr><td colspan="5" style="text-align:center; color:#64748b;">No backup files found yet. Use "Download Full DB" above to save a copy anytime.</td></tr>' :
                   b.backups.map(bk => `
                     <tr>
-                      <td style="font-family:monospace; font-weight:700; color:var(--primary);">${bk.filename}</td>
+                      <td style="font-family:monospace; font-weight:700; color:var(--primary);">${this.escapeHtml(bk.filename)}</td>
                       <td>${new Date(bk.createdAt).toLocaleString()}</td>
-                      <td>${bk.size}</td>
-                      <td style="color:#059669; font-weight:600;">E:\\Ibrahim_Surgical_Data\\backups</td>
+                      <td>${this.escapeHtml(bk.size)}</td>
+                      <td style="color:#059669; font-weight:600;">${this.escapeHtml(b.dataDirectory)}\\backups</td>
+                      <td>
+                        <button class="btn btn-secondary btn-sm" onclick="App.downloadBackupFile('${this.escapeHtml(bk.filename)}')">Download</button>
+                      </td>
                     </tr>
                   `).join('')
                 }
@@ -3337,33 +3429,33 @@ const App = {
 
         <div class="card">
           <div class="card-header">
-            <h3 class="card-title">Store Profile & Invoice Header</h3>
+            <h3 class="card-title">Store Profile &amp; Invoice Header</h3>
             <button class="btn btn-primary" onclick="App.saveSettings()">Save Changes</button>
           </div>
           <div class="form-row">
             <div class="form-group">
               <label class="form-label">Store / Business Name</label>
-              <input type="text" id="set-store-name" class="form-control" value="${s.store_name || 'Ibrahim Surgical Store'}">
+              <input type="text" id="set-store-name" class="form-control" value="${this.escapeHtml(s.store_name || 'Ibrahim Surgical Store')}">
             </div>
             <div class="form-group">
               <label class="form-label">Tagline / Specialization</label>
-              <input type="text" id="set-tagline" class="form-control" value="${s.tagline || 'Specialized Surgical & Patient Operation Theater Supplies'}">
+              <input type="text" id="set-tagline" class="form-control" value="${this.escapeHtml(s.tagline || 'Specialized Surgical & Patient Operation Theater Supplies')}">
             </div>
           </div>
           <div class="form-row">
             <div class="form-group">
               <label class="form-label">Contact Phone</label>
-              <input type="text" id="set-phone" class="form-control" value="${s.phone || '0300-1234567'}">
+              <input type="text" id="set-phone" class="form-control" value="${this.escapeHtml(s.phone || '0300-1234567')}">
             </div>
             <div class="form-group">
               <label class="form-label">Store Address</label>
-              <input type="text" id="set-address" class="form-control" value="${s.address || 'Hospital Road, Surgical Market'}">
+              <input type="text" id="set-address" class="form-control" value="${this.escapeHtml(s.address || 'Hospital Road, Surgical Market')}">
             </div>
           </div>
         </div>
       `;
     } catch (err) {
-      container.innerHTML = `<div style="padding:20px; color:#ef4444;">Error: ${err.message}</div>`;
+      container.innerHTML = `<div style="padding:20px; color:#ef4444;">Error: ${this.escapeHtml(err.message)}</div>`;
     }
   },
 
@@ -3407,6 +3499,167 @@ const App = {
       }
     } catch (err) {
       this.showToast(err.message, 'error');
+    }
+  },
+
+  async downloadDatabaseBackup(isAuto = false) {
+    try {
+      if (!isAuto) this.showToast('Preparing full database backup...', 'info');
+      const res = await fetch('/api/backup/export-db', {
+        headers: this.getAuthHeaders()
+      });
+      if (!res.ok) {
+        const errJson = await res.json().catch(() => ({}));
+        throw new Error(errJson.message || `Download failed (${res.status})`);
+      }
+
+      const blob = await res.blob();
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      const disp = res.headers.get('Content-Disposition') || '';
+      const match = disp.match(/filename="([^"]+)"/);
+      a.download = match ? match[1] : `ibrahim_surgical_backup_${this.getLocalDateStr()}.sqlite`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.URL.revokeObjectURL(url);
+
+      this.showToast(isAuto ? 'Daily auto-backup (.sqlite) downloaded!' : 'Database backup downloaded!', 'success');
+    } catch (err) {
+      if (!isAuto) this.showToast(err.message, 'error');
+    }
+  },
+
+  async downloadBackupFile(filename) {
+    try {
+      const res = await fetch(`/api/backup/download-file/${encodeURIComponent(filename)}`, {
+        headers: this.getAuthHeaders()
+      });
+      if (!res.ok) throw new Error('Could not download backup file');
+      const blob = await res.blob();
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.URL.revokeObjectURL(url);
+    } catch (err) {
+      this.showToast(err.message, 'error');
+    }
+  },
+
+  triggerRestoreDatabase() {
+    const input = document.getElementById('restore-db-file-input');
+    if (input) {
+      input.value = '';
+      input.click();
+    }
+  },
+
+  async handleRestoreFileSelect(event) {
+    const file = event.target?.files?.[0];
+    if (!file) return;
+    if (!confirm(`Restore database from "${file.name}"?\n\nA safety backup of your current data will be created first before loading this file.`)) {
+      return;
+    }
+
+    try {
+      this.showToast('Validating & restoring database...', 'info');
+      const arrayBuffer = await file.arrayBuffer();
+      const bytes = new Uint8Array(arrayBuffer);
+      let binary = '';
+      const chunkSize = 0x8000;
+      for (let i = 0; i < bytes.length; i += chunkSize) {
+        binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunkSize));
+      }
+      const dbBase64 = btoa(binary);
+
+      const res = await fetch('/api/backup/restore-db', {
+        method: 'POST',
+        headers: this.getAuthHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ dbBase64 })
+      });
+      const json = await res.json();
+      if (!json.success) throw new Error(json.message || 'Restore failed');
+
+      this.showToast(json.message, 'success');
+      this.refreshLedgerDueBadge();
+      if (this.currentView === 'settings') this.renderSettings(document.getElementById('content-container'));
+    } catch (err) {
+      this.showToast(err.message, 'error');
+      alert(err.message);
+    }
+  },
+
+  toggleAutoDailyDownload(checked) {
+    localStorage.setItem('ibrahim_auto_backup_enabled', checked ? 'true' : 'false');
+    this.showToast(checked ? 'Daily auto-download enabled!' : 'Daily auto-download disabled', 'info');
+  },
+
+  async toggleCloudAutoSync(checked) {
+    try {
+      await fetch('/api/backup/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ cloud_auto_sync: checked ? 'true' : 'false' })
+      });
+      this.showToast(checked ? 'Auto-sync on startup enabled!' : 'Auto-sync on startup disabled', 'info');
+    } catch (err) {
+      this.showToast(err.message, 'error');
+    }
+  },
+
+  async syncFromCloudUrl(replaceLocal = true) {
+    const liveUrl = (document.getElementById('cloud-sync-url-input')?.value || '').trim();
+    if (!liveUrl) return alert('Please enter your Live Vercel Store URL');
+    if (replaceLocal && !confirm('Pull latest data from Live Vercel and save to your E: Drive database?\n(A safety backup of your current local E: Drive database will be kept automatically.)')) {
+      return;
+    }
+
+    try {
+      this.showToast('Syncing live data from Vercel to E: Drive...', 'info');
+      const res = await fetch('/api/backup/sync-from-cloud', {
+        method: 'POST',
+        headers: this.getAuthHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ liveUrl, replaceLocal })
+      });
+      const json = await res.json();
+      if (!json.success) throw new Error(json.message);
+
+      this.showToast(json.message, 'success');
+      this.refreshLedgerDueBadge();
+      if (this.currentView === 'settings') this.renderSettings(document.getElementById('content-container'));
+    } catch (err) {
+      this.showToast(err.message, 'error');
+      alert(err.message);
+    }
+  },
+
+  async syncToCloudUrl() {
+    const liveUrl = (document.getElementById('cloud-sync-url-input')?.value || '').trim();
+    if (!liveUrl) return alert('Please enter your Live Vercel Store URL');
+    if (!confirm('Upload your current Local E: Drive database to Live Vercel?\n\nUse this after working offline on Localhost so your Live Vercel site gets all new entries.')) {
+      return;
+    }
+
+    try {
+      this.showToast('Uploading Local E: Drive database to Live Vercel...', 'info');
+      const res = await fetch('/api/backup/sync-to-cloud', {
+        method: 'POST',
+        headers: this.getAuthHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ liveUrl })
+      });
+      const json = await res.json();
+      if (!json.success) throw new Error(json.message);
+
+      this.showToast(json.message, 'success');
+      if (this.currentView === 'settings') this.renderSettings(document.getElementById('content-container'));
+    } catch (err) {
+      this.showToast(err.message, 'error');
+      alert(err.message);
     }
   },
 
