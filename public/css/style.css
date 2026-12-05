@@ -149,6 +149,11 @@ body {
   color: #fff;
 }
 
+.nav-badge.warning {
+  background: #f59e0b;
+  color: #fff;
+}
+
 .sidebar-footer {
   padding: 14px 16px;
   border-top: 1px solid rgba(255, 255, 255, 0.08);

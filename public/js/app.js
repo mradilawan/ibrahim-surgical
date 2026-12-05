@@ -197,6 +197,7 @@ const App = {
 
     this.loadView(this.currentView || 'dashboard');
     this.checkHealth();
+    this.refreshLedgerDueBadge();
   },
 
   async handleLogin(event) {
@@ -573,6 +574,10 @@ const App = {
       case 'expenses':
         pageTitle.innerHTML = '<span>Business Expenses</span>';
         this.renderExpenses(container);
+        break;
+      case 'ledger-notes':
+        pageTitle.innerHTML = '<span>Ledger Notepad &amp; Dues Tracker</span>';
+        this.renderLedgerNotes(container);
         break;
       case 'reports':
         pageTitle.innerHTML = '<span>Monthly Profit & Loss Reports</span>';
@@ -4743,6 +4748,732 @@ const App = {
     } catch (err) {
       alert(err.message);
     }
+  },
+
+  // ----------------------------------------------------
+  // LEDGER NOTEPAD & DUES TRACKER VIEW
+  // ----------------------------------------------------
+  async refreshLedgerDueBadge() {
+    try {
+      const res = await fetch('/api/ledger-notes');
+      const json = await res.json();
+      if (json.success && json.summary) {
+        this.updateLedgerDueBadge(json.summary);
+      }
+    } catch (e) {}
+  },
+
+  updateLedgerDueBadge(summary) {
+    const badge = document.getElementById('sidebar-due-notes');
+    if (!badge) return;
+    const count = summary ? (summary.dueTodayOrOverdueCount || 0) : 0;
+    if (count > 0) {
+      badge.textContent = count;
+      badge.style.display = 'inline-block';
+    } else {
+      badge.style.display = 'none';
+    }
+  },
+
+  getLocalDateStr() {
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = String(now.getMonth() + 1).padStart(2, '0');
+    const d = String(now.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  },
+
+  async renderLedgerNotes(container) {
+    container.innerHTML = '<div style="padding:30px; text-align:center; color:#64748b; font-weight:600;">Loading Ledger Notepad...</div>';
+
+    try {
+      const res = await fetch('/api/ledger-notes');
+      const json = await res.json();
+      if (!json.success) throw new Error(json.message);
+
+      this.ledgerNotesCache = json.data || [];
+      this.ledgerNotesSummary = json.summary || {};
+      this.ledgerNotesToday = json.today || this.getLocalDateStr();
+      this.updateLedgerDueBadge(this.ledgerNotesSummary);
+
+      const s = this.ledgerNotesSummary;
+      const net = Number(s.netBalance) || 0;
+      const netText = net > 0
+        ? `+Rs. ${this.formatNum(net)}`
+        : net < 0
+          ? `-Rs. ${this.formatNum(Math.abs(net))}`
+          : 'Rs. 0';
+      const netSub = net > 0
+        ? 'Net receivable balance'
+        : net < 0
+          ? 'Net payable balance'
+          : 'All accounts balanced';
+
+      container.innerHTML = `
+        <div class="stats-grid" style="margin-bottom:20px;">
+          <div class="stat-card card-green">
+            <div>
+              <div class="stat-label">Total To Receive</div>
+              <div class="stat-value" style="color:#059669;">Rs. ${this.formatNum(s.totalToReceive)}</div>
+              <div class="stat-subtext">Pending receivables from parties</div>
+            </div>
+            <div class="stat-icon icon-green">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/></svg>
+            </div>
+          </div>
+
+          <div class="stat-card card-red">
+            <div>
+              <div class="stat-label">Total To Pay</div>
+              <div class="stat-value" style="color:#dc2626;">Rs. ${this.formatNum(s.totalToPay)}</div>
+              <div class="stat-subtext">Pending payables to give</div>
+            </div>
+            <div class="stat-icon icon-red">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 18 13.5 8.5 8.5 13.5 1 6"/><polyline points="17 18 23 18 23 12"/></svg>
+            </div>
+          </div>
+
+          <div class="stat-card card-blue">
+            <div>
+              <div class="stat-label">Net Balance</div>
+              <div class="stat-value" style="color:${net >= 0 ? '#0284c7' : '#dc2626'};">${netText}</div>
+              <div class="stat-subtext">${netSub}</div>
+            </div>
+            <div class="stat-icon icon-blue">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg>
+            </div>
+          </div>
+
+          <div class="stat-card card-amber">
+            <div>
+              <div class="stat-label">Due Today &amp; Overdue</div>
+              <div class="stat-value" style="color:#d97706;">${s.dueTodayOrOverdueCount || 0} Alerts</div>
+              <div class="stat-subtext">${s.pendingCount || 0} Active | ${s.settledCount || 0} Settled</div>
+            </div>
+            <div class="stat-icon icon-amber">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header" style="flex-wrap:wrap; gap:12px;">
+            <div>
+              <h3 class="card-title">Ledger Notepad &amp; Dues Management</h3>
+              <div style="font-size:0.85rem; color:#64748b; margin-top:4px;">Track pending receivables, payables, payment due dates, and detailed notes in one place.</div>
+            </div>
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+              <button class="btn btn-secondary btn-sm" onclick="App.exportLedgerNotesCsv()">Export CSV</button>
+              <button class="btn btn-secondary btn-sm" onclick="App.printLedgerNotesReport()">Print Report</button>
+              <button class="btn btn-primary" onclick="App.openLedgerNoteModal()">+ Add New Entry / Note</button>
+            </div>
+          </div>
+
+          <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:flex-end; margin-bottom:16px; padding:12px 14px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px;">
+            <div style="flex:2; min-width:200px;">
+              <label style="display:block; font-size:0.75rem; font-weight:700; color:#475569; margin-bottom:4px;">Search Name / Phone / Note</label>
+              <input type="text" id="ln-search" class="form-control" placeholder="Search person, party, or note..." oninput="App.renderLedgerNotesTable()">
+            </div>
+            <div style="min-width:165px;">
+              <label style="display:block; font-size:0.75rem; font-weight:700; color:#475569; margin-bottom:4px;">Entry Type</label>
+              <select id="ln-filter-type" class="form-control" onchange="App.renderLedgerNotesTable()">
+                <option value="">All Types</option>
+                <option value="receive">To Receive</option>
+                <option value="pay">To Pay</option>
+                <option value="note">General Notes</option>
+              </select>
+            </div>
+            <div style="min-width:175px;">
+              <label style="display:block; font-size:0.75rem; font-weight:700; color:#475569; margin-bottom:4px;">Status Filter</label>
+              <select id="ln-filter-status" class="form-control" onchange="App.renderLedgerNotesTable()">
+                <option value="active">Pending / Active Only</option>
+                <option value="due">Due Today &amp; Overdue</option>
+                <option value="settled">Settled / Clear Only</option>
+                <option value="all">All Entries</option>
+              </select>
+            </div>
+            <div style="min-width:140px;">
+              <label style="display:block; font-size:0.75rem; font-weight:700; color:#475569; margin-bottom:4px;">Due Date From</label>
+              <input type="date" id="ln-date-from" class="form-control" onchange="App.renderLedgerNotesTable()">
+            </div>
+            <div style="min-width:140px;">
+              <label style="display:block; font-size:0.75rem; font-weight:700; color:#475569; margin-bottom:4px;">Due Date To</label>
+              <input type="date" id="ln-date-to" class="form-control" onchange="App.renderLedgerNotesTable()">
+            </div>
+            <div>
+              <button type="button" class="btn btn-secondary btn-sm" onclick="App.resetLedgerNoteFilters()">Reset</button>
+            </div>
+          </div>
+
+          <div id="ledger-notes-filtered-summary" style="margin-bottom:12px;"></div>
+          <div class="table-container" id="ledger-notes-table-wrap"></div>
+        </div>
+      `;
+
+      this.renderLedgerNotesTable();
+    } catch (err) {
+      container.innerHTML = `<div class="card"><div style="padding:20px; color:#dc2626;">Error loading Ledger Notepad: ${this.escapeHtml(err.message)}</div></div>`;
+    }
+  },
+
+  resetLedgerNoteFilters() {
+    const setVal = (id, val) => { const el = document.getElementById(id); if (el) el.value = val; };
+    setVal('ln-search', '');
+    setVal('ln-filter-type', '');
+    setVal('ln-filter-status', 'active');
+    setVal('ln-date-from', '');
+    setVal('ln-date-to', '');
+    this.renderLedgerNotesTable();
+  },
+
+  getFilteredLedgerNotes() {
+    const search = (document.getElementById('ln-search')?.value || '').trim().toLowerCase();
+    const typeFilter = document.getElementById('ln-filter-type')?.value || '';
+    const statusFilter = document.getElementById('ln-filter-status')?.value || 'active';
+    const dateFrom = document.getElementById('ln-date-from')?.value || '';
+    const dateTo = document.getElementById('ln-date-to')?.value || '';
+    const todayStr = this.ledgerNotesToday || this.getLocalDateStr();
+
+    return (this.ledgerNotesCache || []).filter(item => {
+      if (typeFilter && item.entry_type !== typeFilter) return false;
+
+      if (statusFilter === 'active' && item.status === 'settled') return false;
+      if (statusFilter === 'settled' && item.status !== 'settled') return false;
+      if (statusFilter === 'due') {
+        if (item.status === 'settled') return false;
+        if (!item.due_date || item.due_date > todayStr) return false;
+      }
+
+      if (dateFrom && (!item.due_date || item.due_date < dateFrom)) return false;
+      if (dateTo && (!item.due_date || item.due_date > dateTo)) return false;
+
+      if (search) {
+        const hay = `${item.party_name || ''} ${item.phone || ''} ${item.category || ''} ${item.notes || ''} ${item.payment_method || ''}`.toLowerCase();
+        if (!hay.includes(search)) return false;
+      }
+      return true;
+    });
+  },
+
+  renderLedgerNotesTable() {
+    const wrap = document.getElementById('ledger-notes-table-wrap');
+    const summaryStrip = document.getElementById('ledger-notes-filtered-summary');
+    if (!wrap) return;
+
+    const rows = this.getFilteredLedgerNotes();
+    let filtReceive = 0;
+    let filtPay = 0;
+    rows.forEach(r => {
+      if (r.status !== 'settled') {
+        if (r.entry_type === 'receive') filtReceive += Number(r.remaining_amount) || 0;
+        if (r.entry_type === 'pay') filtPay += Number(r.remaining_amount) || 0;
+      }
+    });
+
+    if (summaryStrip) {
+      summaryStrip.innerHTML = `
+        <div style="display:flex; gap:14px; flex-wrap:wrap; align-items:center; font-size:0.83rem; color:#475569; padding:8px 12px; background:#f1f5f9; border-radius:8px;">
+          <span><strong>Showing:</strong> ${rows.length} entries</span>
+          <span style="color:#059669;"><strong>Filtered To Receive:</strong> Rs. ${this.formatNum(filtReceive)}</span>
+          <span style="color:#dc2626;"><strong>Filtered To Pay:</strong> Rs. ${this.formatNum(filtPay)}</span>
+        </div>
+      `;
+    }
+
+    if (rows.length === 0) {
+      wrap.innerHTML = `
+        <div style="padding:36px 20px; text-align:center; color:#64748b;">
+          <div style="font-size:1.05rem; font-weight:700; color:#334155; margin-bottom:6px;">No ledger entries or notes found</div>
+          <div style="font-size:0.86rem; margin-bottom:14px;">Click "+ Add New Entry / Note" to record a receivable, payable, or reminder.</div>
+          <button class="btn btn-primary btn-sm" onclick="App.openLedgerNoteModal()">+ Add First Entry / Note</button>
+        </div>
+      `;
+      return;
+    }
+
+    wrap.innerHTML = `
+      <table>
+        <thead>
+          <tr>
+            <th>Dates (Entry &amp; Due)</th>
+            <th>Type</th>
+            <th>Party / Person</th>
+            <th style="min-width:220px;">Notepad Details</th>
+            <th>Amount / Balance</th>
+            <th>Status</th>
+            <th>Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${rows.map(r => {
+            const typeBadge = r.entry_type === 'receive'
+              ? '<span class="badge badge-success">To Receive</span>'
+              : r.entry_type === 'pay'
+                ? '<span class="badge badge-danger">To Pay</span>'
+                : '<span class="badge badge-info">General Note</span>';
+
+            let dueBadge = '';
+            if (r.status !== 'settled' && r.due_date) {
+              if (r.is_overdue) {
+                dueBadge = '<span class="badge badge-danger" style="margin-top:4px;">OVERDUE</span>';
+              } else if (r.is_due_today) {
+                dueBadge = '<span class="badge badge-warning" style="margin-top:4px;">DUE TODAY</span>';
+              }
+            }
+
+            const statusBadge = r.status === 'settled'
+              ? '<span class="badge badge-success">Settled</span>'
+              : r.status === 'partial'
+                ? '<span class="badge badge-warning">Partial</span>'
+                : '<span class="badge badge-info">Pending</span>';
+
+            const amountHtml = r.entry_type === 'note' && r.total_amount <= 0
+              ? '<span style="color:#64748b; font-size:0.82rem;">Note Only</span>'
+              : `
+                <div style="font-weight:800; font-size:0.95rem; color:${r.status === 'settled' ? '#059669' : (r.entry_type === 'receive' ? '#059669' : '#dc2626')};">
+                  Rs. ${this.formatNum(r.remaining_amount)}
+                </div>
+                <div style="font-size:0.75rem; color:#64748b; margin-top:2px;">
+                  Total: Rs. ${this.formatNum(r.total_amount)}${r.settled_amount > 0 ? ` | Paid: Rs. ${this.formatNum(r.settled_amount)}` : ''}
+                </div>
+              `;
+
+            const settleActionBtn = r.status === 'settled'
+              ? `<button class="btn btn-secondary btn-sm" onclick="App.reopenLedgerNote(${r.id})" title="Reopen as pending">Reopen</button>`
+              : r.entry_type === 'note'
+                ? `<button class="btn btn-success btn-sm" onclick="App.markLedgerNoteClear(${r.id})">Mark Done</button>`
+                : `<button class="btn btn-success btn-sm" onclick="App.openSettleLedgerModal(${r.id})">${r.entry_type === 'receive' ? 'Receive' : 'Pay'}</button>`;
+
+            return `
+              <tr style="${r.status === 'settled' ? 'opacity:0.72; background:#f8fafc;' : (r.is_overdue ? 'background:#fef2f2;' : (r.is_due_today ? 'background:#fffbeb;' : ''))}">
+                <td style="white-space:nowrap;">
+                  <div style="font-size:0.8rem; color:#64748b;">Entry: <strong>${this.escapeHtml(r.entry_date || '-')}</strong></div>
+                  <div style="font-size:0.84rem; margin-top:3px; color:#0f172a;">
+                    Due: <strong>${this.escapeHtml(r.due_date || 'No date')}</strong>
+                  </div>
+                  ${dueBadge}
+                </td>
+                <td>${typeBadge}</td>
+                <td>
+                  <div style="font-weight:700; color:#0f172a;">${this.escapeHtml(r.party_name)}</div>
+                  ${r.phone ? `<div style="font-size:0.78rem; color:#475569; margin-top:2px;">📞 ${this.escapeHtml(r.phone)}</div>` : ''}
+                  <div style="font-size:0.74rem; color:#64748b; margin-top:2px;">${this.escapeHtml(r.category || 'General')} • ${this.escapeHtml(r.payment_method || 'Cash')}</div>
+                </td>
+                <td style="max-width:300px;">
+                  <div style="white-space:pre-wrap; font-size:0.83rem; color:#334155; line-height:1.45;">${this.escapeHtml(r.notes || '-')}</div>
+                </td>
+                <td style="white-space:nowrap;">${amountHtml}</td>
+                <td>${statusBadge}</td>
+                <td>
+                  <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                    ${settleActionBtn}
+                    <button class="btn btn-secondary btn-sm" onclick="App.openLedgerNoteModal(${r.id})">Edit</button>
+                    <button class="btn btn-danger btn-sm" onclick="App.deleteLedgerNote(${r.id})">Delete</button>
+                  </div>
+                </td>
+              </tr>
+            `;
+          }).join('')}
+        </tbody>
+      </table>
+    `;
+  },
+
+  async openLedgerNoteModal(editId = null) {
+    const existing = editId ? (this.ledgerNotesCache || []).find(n => n.id === editId) : null;
+    const todayStr = this.getLocalDateStr();
+
+    let partySuggestions = [];
+    try {
+      const [custRes, supRes] = await Promise.all([
+        fetch('/api/customers').then(r => r.json()).catch(() => ({ data: [] })),
+        fetch('/api/suppliers').then(r => r.json()).catch(() => ({ data: [] }))
+      ]);
+      const custs = (custRes.data || []).map(c => ({ name: c.name || c.business_name || '', phone: c.mobile || '', kind: 'Customer' }));
+      const sups = (supRes.data || []).map(s => ({ name: s.name || s.business_name || '', phone: s.mobile || '', kind: 'Supplier' }));
+      partySuggestions = [...custs, ...sups].filter(p => p.name);
+    } catch (e) {}
+
+    this._ledgerPartyMap = {};
+    partySuggestions.forEach(p => {
+      if (!this._ledgerPartyMap[p.name]) this._ledgerPartyMap[p.name] = p.phone || '';
+    });
+
+    const entryType = existing ? existing.entry_type : 'receive';
+    const totalAmt = existing ? existing.total_amount : '';
+    const settledAmt = existing ? existing.settled_amount : 0;
+
+    const html = `
+      <div class="modal-header">
+        <h3 class="card-title">${existing ? 'Edit Entry / Note' : 'Add New Entry / Note'}</h3>
+        <button style="border:none; background:none; font-size:1.5rem; cursor:pointer;" onclick="App.closeModal()">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-group">
+          <label class="form-label">Entry Type *</label>
+          <select id="ln-form-type" class="form-control" onchange="App.toggleLedgerAmountFields()">
+            <option value="receive" ${entryType === 'receive' ? 'selected' : ''}>To Receive (Receivable)</option>
+            <option value="pay" ${entryType === 'pay' ? 'selected' : ''}>To Pay (Payable)</option>
+            <option value="note" ${entryType === 'note' ? 'selected' : ''}>General Note / Reminder</option>
+          </select>
+        </div>
+
+        <div class="form-row">
+          <div class="form-group">
+            <label class="form-label">Person / Dealer / Party Name *</label>
+            <input type="text" id="ln-form-party" list="ledger-party-suggestions" class="form-control" placeholder="e.g. Ali Medical Store, City Hospital" value="${this.escapeHtml(existing ? existing.party_name : '')}" oninput="App.onLedgerPartyInput()">
+            <datalist id="ledger-party-suggestions">
+              ${partySuggestions.map(p => `<option value="${this.escapeHtml(p.name)}">${this.escapeHtml(p.kind)}${p.phone ? ' - ' + this.escapeHtml(p.phone) : ''}</option>`).join('')}
+            </datalist>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Phone / Mobile (Optional)</label>
+            <input type="text" id="ln-form-phone" class="form-control" placeholder="0300-1234567" value="${this.escapeHtml(existing ? (existing.phone || '') : '')}">
+          </div>
+        </div>
+
+        <div id="ln-amount-section">
+          <div class="form-row">
+            <div class="form-group">
+              <label class="form-label">Total Amount (Rs.) *</label>
+              <input type="number" id="ln-form-total" class="form-control" placeholder="0" min="0" step="any" value="${totalAmt}" oninput="App.updateLedgerModalRemaining()">
+            </div>
+            <div class="form-group">
+              <label class="form-label">Already Paid / Received (Rs.)</label>
+              <input type="number" id="ln-form-settled" class="form-control" placeholder="0" min="0" step="any" value="${settledAmt}" oninput="App.updateLedgerModalRemaining()">
+            </div>
+          </div>
+          <div id="ln-form-remaining-preview" style="font-size:0.84rem; font-weight:700; color:#0284c7; margin-top:-6px; margin-bottom:12px;"></div>
+        </div>
+
+        <div class="form-row">
+          <div class="form-group">
+            <label class="form-label">Entry Date</label>
+            <input type="date" id="ln-form-entry-date" class="form-control" value="${this.escapeHtml(existing && existing.entry_date ? existing.entry_date : todayStr)}">
+          </div>
+          <div class="form-group">
+            <label class="form-label">Due / Promise Date</label>
+            <input type="date" id="ln-form-due-date" class="form-control" value="${this.escapeHtml(existing ? (existing.due_date || '') : '')}">
+          </div>
+        </div>
+
+        <div class="form-row">
+          <div class="form-group">
+            <label class="form-label">Category</label>
+            <select id="ln-form-category" class="form-control">
+              ${['Cash Credit', 'Hospital / Dealer Balance', 'Supplier Payment', 'Staff / Personal', 'Bank / Cheque', 'General Note'].map(cat =>
+                `<option value="${cat}" ${(existing?.category || 'Cash Credit') === cat ? 'selected' : ''}>${cat}</option>`
+              ).join('')}
+            </select>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Payment Method</label>
+            <select id="ln-form-method" class="form-control">
+              ${['Cash', 'Bank Transfer', 'JazzCash / EasyPaisa', 'Cheque', 'Other'].map(m =>
+                `<option value="${m}" ${(existing?.payment_method || 'Cash') === m ? 'selected' : ''}>${m}</option>`
+              ).join('')}
+            </select>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label">Notepad / Detailed Notes</label>
+          <textarea id="ln-form-notes" class="form-control" rows="4" placeholder="Invoice number, item details, or payment remarks...">${this.escapeHtml(existing ? (existing.notes || '') : '')}</textarea>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" onclick="App.closeModal()">Cancel</button>
+        <button class="btn btn-primary" onclick="App.submitLedgerNote(${existing ? existing.id : 'null'})">${existing ? 'Update Entry' : 'Save Entry'}</button>
+      </div>
+    `;
+
+    this.openModal(html);
+    this.toggleLedgerAmountFields();
+    this.updateLedgerModalRemaining();
+  },
+
+  onLedgerPartyInput() {
+    const partyInput = document.getElementById('ln-form-party');
+    const phoneInput = document.getElementById('ln-form-phone');
+    if (!partyInput || !phoneInput || !this._ledgerPartyMap) return;
+    const matchedPhone = this._ledgerPartyMap[partyInput.value];
+    if (matchedPhone && !phoneInput.value.trim()) {
+      phoneInput.value = matchedPhone;
+    }
+  },
+
+  toggleLedgerAmountFields() {
+    const type = document.getElementById('ln-form-type')?.value || 'receive';
+    const sec = document.getElementById('ln-amount-section');
+    if (sec) {
+      sec.style.display = type === 'note' ? 'none' : 'block';
+    }
+  },
+
+  updateLedgerModalRemaining() {
+    const preview = document.getElementById('ln-form-remaining-preview');
+    if (!preview) return;
+    const total = Math.max(0, parseFloat(document.getElementById('ln-form-total')?.value) || 0);
+    const settled = Math.max(0, parseFloat(document.getElementById('ln-form-settled')?.value) || 0);
+    const rem = Math.max(0, total - settled);
+    preview.textContent = `Remaining Balance: Rs. ${this.formatNum(rem)}`;
+    preview.style.color = rem === 0 && total > 0 ? '#059669' : '#0284c7';
+  },
+
+  async submitLedgerNote(editId = null) {
+    const entryType = document.getElementById('ln-form-type')?.value || 'receive';
+    const partyName = (document.getElementById('ln-form-party')?.value || '').trim();
+    const totalAmount = parseFloat(document.getElementById('ln-form-total')?.value) || 0;
+    const settledAmount = parseFloat(document.getElementById('ln-form-settled')?.value) || 0;
+
+    if (!partyName) return alert('Please enter Person / Party Name');
+    if (entryType !== 'note' && totalAmount <= 0) return alert('Please enter a valid Amount greater than 0');
+
+    const payload = {
+      entry_type: entryType,
+      party_name: partyName,
+      phone: (document.getElementById('ln-form-phone')?.value || '').trim(),
+      category: document.getElementById('ln-form-category')?.value || 'Cash Credit',
+      total_amount: entryType === 'note' ? 0 : totalAmount,
+      settled_amount: entryType === 'note' ? 0 : settledAmount,
+      entry_date: document.getElementById('ln-form-entry-date')?.value || this.getLocalDateStr(),
+      due_date: document.getElementById('ln-form-due-date')?.value || '',
+      payment_method: document.getElementById('ln-form-method')?.value || 'Cash',
+      notes: (document.getElementById('ln-form-notes')?.value || '').trim()
+    };
+
+    try {
+      const url = editId ? `/api/ledger-notes/${editId}` : '/api/ledger-notes';
+      const method = editId ? 'PUT' : 'POST';
+      const res = await fetch(url, {
+        method,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      const json = await res.json();
+      if (!json.success) throw new Error(json.message || 'Failed to save entry');
+
+      this.closeModal();
+      this.showToast(editId ? 'Entry updated successfully!' : 'Entry saved to Ledger Notepad!', 'success');
+      if (this.currentView === 'ledger-notes') {
+        this.renderLedgerNotes(document.getElementById('content-container'));
+      } else {
+        this.refreshLedgerDueBadge();
+      }
+    } catch (err) {
+      alert(err.message);
+    }
+  },
+
+  openSettleLedgerModal(id) {
+    const item = (this.ledgerNotesCache || []).find(n => n.id === id);
+    if (!item) return;
+
+    const actionTitle = item.entry_type === 'receive' ? 'Receive Payment' : 'Make Payment';
+    const todayStr = this.getLocalDateStr();
+
+    const html = `
+      <div class="modal-header">
+        <h3 class="card-title">${actionTitle}</h3>
+        <button style="border:none; background:none; font-size:1.5rem; cursor:pointer;" onclick="App.closeModal()">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div style="padding:12px 14px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; margin-bottom:14px;">
+          <div style="font-weight:800; font-size:1rem; color:#0f172a;">${this.escapeHtml(item.party_name)}</div>
+          <div style="font-size:0.84rem; color:#475569; margin-top:4px;">
+            Total: <strong>Rs. ${this.formatNum(item.total_amount)}</strong> |
+            Settled: <strong>Rs. ${this.formatNum(item.settled_amount)}</strong> |
+            Remaining Balance: <strong style="color:#dc2626;">Rs. ${this.formatNum(item.remaining_amount)}</strong>
+          </div>
+        </div>
+
+        <div class="form-row">
+          <div class="form-group">
+            <label class="form-label">Amount Now (Rs.) *</label>
+            <input type="number" id="ln-settle-amount" class="form-control" value="${item.remaining_amount}" min="1" max="${item.remaining_amount}" step="any">
+          </div>
+          <div class="form-group">
+            <label class="form-label">Date</label>
+            <input type="date" id="ln-settle-date" class="form-control" value="${todayStr}">
+          </div>
+        </div>
+
+        <div class="form-row">
+          <div class="form-group">
+            <label class="form-label">Payment Method</label>
+            <select id="ln-settle-method" class="form-control">
+              ${['Cash', 'Bank Transfer', 'JazzCash / EasyPaisa', 'Cheque', 'Other'].map(m =>
+                `<option value="${m}" ${(item.payment_method || 'Cash') === m ? 'selected' : ''}>${m}</option>`
+              ).join('')}
+            </select>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Short Note (Optional)</label>
+            <input type="text" id="ln-settle-note" class="form-control" placeholder="e.g. Cash received at counter">
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" onclick="App.closeModal()">Cancel</button>
+        <button class="btn btn-success" onclick="App.submitSettleLedger(${item.id}, false)">Save Payment</button>
+      </div>
+    `;
+    this.openModal(html);
+  },
+
+  async submitSettleLedger(id, markFull = false) {
+    const payload = markFull
+      ? { markFull: true, payment_date: this.getLocalDateStr() }
+      : {
+          amount: parseFloat(document.getElementById('ln-settle-amount')?.value) || 0,
+          payment_date: document.getElementById('ln-settle-date')?.value || this.getLocalDateStr(),
+          payment_method: document.getElementById('ln-settle-method')?.value || 'Cash',
+          note_append: (document.getElementById('ln-settle-note')?.value || '').trim()
+        };
+
+    if (!markFull && payload.amount <= 0) return alert('Please enter a valid amount');
+
+    try {
+      const res = await fetch(`/api/ledger-notes/${id}/settle`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      const json = await res.json();
+      if (!json.success) throw new Error(json.message);
+
+      this.closeModal();
+      this.showToast(json.message || 'Updated!', 'success');
+      this.renderLedgerNotes(document.getElementById('content-container'));
+    } catch (err) {
+      alert(err.message);
+    }
+  },
+
+  async markLedgerNoteClear(id) {
+    if (!confirm('Mark this note / reminder as done?')) return;
+    await this.submitSettleLedger(id, true);
+  },
+
+  async reopenLedgerNote(id) {
+    if (!confirm('Reopen this entry as pending?')) return;
+    try {
+      const res = await fetch(`/api/ledger-notes/${id}/settle`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reopen: true })
+      });
+      const json = await res.json();
+      if (!json.success) throw new Error(json.message);
+
+      this.showToast('Entry reopened as pending', 'info');
+      this.renderLedgerNotes(document.getElementById('content-container'));
+    } catch (err) {
+      alert(err.message);
+    }
+  },
+
+  async deleteLedgerNote(id) {
+    if (!confirm('Are you sure you want to delete this entry?')) return;
+    try {
+      const res = await fetch(`/api/ledger-notes/${id}`, { method: 'DELETE' });
+      const json = await res.json();
+      if (!json.success) throw new Error(json.message);
+
+      this.showToast('Entry deleted', 'success');
+      this.renderLedgerNotes(document.getElementById('content-container'));
+    } catch (err) {
+      alert(err.message);
+    }
+  },
+
+  async printLedgerNotesReport() {
+    const rows = this.getFilteredLedgerNotes();
+    if (rows.length === 0) return alert('No entries to print!');
+
+    const settings = await this.ensureSettingsLoaded();
+    let totalRec = 0;
+    let totalPay = 0;
+    rows.forEach(r => {
+      if (r.status !== 'settled') {
+        if (r.entry_type === 'receive') totalRec += Number(r.remaining_amount) || 0;
+        if (r.entry_type === 'pay') totalPay += Number(r.remaining_amount) || 0;
+      }
+    });
+
+    const headerHtml = this.buildDocumentHeaderHtml({
+      settings,
+      reportTitle: 'LEDGER NOTEPAD & DUES REPORT',
+      dateLabel: `Printed: ${this.getLocalDateStr()}`
+    });
+
+    const bodyHtml = `
+      <div style="padding:10px;">
+        ${headerHtml}
+        <div style="display:flex; gap:18px; margin-bottom:14px; font-size:0.9rem; font-weight:700;">
+          <span style="color:#059669;">Total To Receive: Rs. ${this.formatNum(totalRec)}</span>
+          <span style="color:#dc2626;">Total To Pay: Rs. ${this.formatNum(totalPay)}</span>
+          <span style="color:#0f172a;">Net Balance: Rs. ${this.formatNum(totalRec - totalPay)}</span>
+        </div>
+        <table style="width:100%; border-collapse:collapse; font-size:0.84rem;">
+          <thead>
+            <tr style="background:#f1f5f9;">
+              <th style="border:1px solid #cbd5e1; padding:7px; text-align:left;">Entry / Due Date</th>
+              <th style="border:1px solid #cbd5e1; padding:7px; text-align:left;">Type</th>
+              <th style="border:1px solid #cbd5e1; padding:7px; text-align:left;">Party / Person</th>
+              <th style="border:1px solid #cbd5e1; padding:7px; text-align:left;">Notes</th>
+              <th style="border:1px solid #cbd5e1; padding:7px; text-align:right;">Remaining Rs.</th>
+              <th style="border:1px solid #cbd5e1; padding:7px; text-align:left;">Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${rows.map(r => `
+              <tr>
+                <td style="border:1px solid #cbd5e1; padding:7px;">${this.escapeHtml(r.entry_date || '-')}<br><small>Due: ${this.escapeHtml(r.due_date || '-')}</small></td>
+                <td style="border:1px solid #cbd5e1; padding:7px;">${r.entry_type === 'receive' ? 'To Receive' : r.entry_type === 'pay' ? 'To Pay' : 'Note'}</td>
+                <td style="border:1px solid #cbd5e1; padding:7px;"><strong>${this.escapeHtml(r.party_name)}</strong>${r.phone ? `<br><small>${this.escapeHtml(r.phone)}</small>` : ''}</td>
+                <td style="border:1px solid #cbd5e1; padding:7px; white-space:pre-wrap;">${this.escapeHtml(r.notes || '-')}</td>
+                <td style="border:1px solid #cbd5e1; padding:7px; text-align:right; font-weight:700;">Rs. ${this.formatNum(r.remaining_amount)}</td>
+                <td style="border:1px solid #cbd5e1; padding:7px; text-transform:capitalize;">${this.escapeHtml(r.status)}</td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      </div>
+    `;
+    this.triggerPrint(bodyHtml);
+  },
+
+  exportLedgerNotesCsv() {
+    const rows = this.getFilteredLedgerNotes();
+    if (rows.length === 0) return alert('No entries to export!');
+
+    const esc = (v) => `"${(v ?? '').toString().replace(/"/g, '""')}"`;
+    let csv = 'Entry Date,Due Date,Type,Party Name,Phone,Category,Payment Method,Total Amount,Settled Amount,Remaining Balance,Status,Notes\n';
+    rows.forEach(r => {
+      const typeLabel = r.entry_type === 'receive' ? 'To Receive' : r.entry_type === 'pay' ? 'To Pay' : 'General Note';
+      csv += [
+        esc(r.entry_date),
+        esc(r.due_date),
+        esc(typeLabel),
+        esc(r.party_name),
+        esc(r.phone),
+        esc(r.category),
+        esc(r.payment_method),
+        r.total_amount,
+        r.settled_amount,
+        r.remaining_amount,
+        esc(r.status),
+        esc(r.notes)
+      ].join(',') + '\n';
+    });
+
+    const blob = new Blob([csv], { type: 'text/csv' });
+    const url = window.URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `Ledger_Notepad_${this.getLocalDateStr()}.csv`;
+    a.click();
   }
 };
 

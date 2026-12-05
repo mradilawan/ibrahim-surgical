@@ -484,6 +484,23 @@ function ensureSchemaAndDefaults(shouldSave = true) {
       updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
       UNIQUE(customer_id, product_id)
     );
+
+    CREATE TABLE IF NOT EXISTS ledger_notes (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      entry_type TEXT NOT NULL DEFAULT 'receive',
+      party_name TEXT NOT NULL,
+      phone TEXT,
+      category TEXT DEFAULT 'General',
+      total_amount REAL DEFAULT 0,
+      settled_amount REAL DEFAULT 0,
+      entry_date DATE,
+      due_date DATE,
+      payment_method TEXT DEFAULT 'Cash',
+      status TEXT DEFAULT 'pending',
+      notes TEXT,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
   `);
 
   // Migrate optional product discount columns for existing databases
